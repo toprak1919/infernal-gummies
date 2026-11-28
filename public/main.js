@@ -5,8 +5,8 @@ import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
 import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
 import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
-import { DEMONS, RARITY, drawSigil, sampleCurve } from './sigils.js';
-import { EAT_FX, bindAudio } from './fx.js';
+import { DEMONS, RARITY, drawSigil, sampleCurve } from './sigils.js?v=3';
+import { EAT_FX, COMBOS, ICON, bindAudio, bindWorld, eatFx, comboFx, findCombo, banner } from './fx.js?v=3';
 
 const $ = (id) => document.getElementById(id);
 const rand = (a, b) => a + Math.random() * (b - a);
@@ -18,7 +18,7 @@ const coarse = matchMedia('(pointer: coarse)').matches;
 
 /* ───────────────────────── save data ───────────────────────── */
 const SAVE_KEY = 'diana-infernal-gummies-v1';
-const save = Object.assign({ found: {}, eaten: 0, packs: 0, muted: false }, (() => { try { return JSON.parse(localStorage.getItem(SAVE_KEY)) || {}; } catch { return {}; } })());
+const save = Object.assign({ found: {}, eaten: 0, packs: 0, muted: false, combos: {}, best: 0 }, (() => { try { return JSON.parse(localStorage.getItem(SAVE_KEY)) || {}; } catch { return {}; } })());
 const persist = () => { try { localStorage.setItem(SAVE_KEY, JSON.stringify(save)); } catch {} };
 
 /* ───────────────────────── audio (synthesised) ───────────────────────── */
@@ -58,6 +58,8 @@ const sfx = {
   chomp: () => { noise(0.1, 900, 1, 0.5, 0.4); tone(180, 0.12, 0.25, 'square', 0.4); noise(0.12, 700, 1, 0.4, 0.4); },
   fresh: (leg) => (leg ? [392, 523, 659, 784, 1047] : [523, 659, 784]).forEach((f, i) => tone(f, 0.5, 0.11, 'triangle', 1, i * 0.09)),
   whoosh: () => noise(0.5, 300, 0.8, 0.3, 5),
+  squish: () => { noise(0.09, 500, 1.5, 0.3, 0.5); tone(260, 0.1, 0.14, 'sine', 0.6); },
+  pop: () => { tone(380, 0.09, 0.16, 'sine', 2.4); noise(0.05, 2400, 2, 0.15); },
   boing: (a = 1) => { tone(140 + a * 60, 0.35, 0.16, 'sine', 2.2); tone(300, 0.2, 0.06, 'triangle', 0.5, 0.05); },
 };
 const buzz = (p) => { try { navigator.vibrate && navigator.vibrate(p); } catch {} };
@@ -155,16 +157,26 @@ const embGeo = new THREE.BufferGeometry(); embGeo.setAttribute('position', new T
 const embers = new THREE.Points(embGeo, new THREE.PointsMaterial({ color: new THREE.Color(3, 1.1, 0.35), size: 0.035, transparent: true, opacity: 0.85, blending: THREE.AdditiveBlending, depthWrite: false }));
 scene.add(embers);
 
+/* coloured light that each jelly throws on the table, and the room's reaction to a spirit being eaten */
+const poolTex = canvasTex(128, 128, (g, w) => { const r = g.createRadialGradient(w / 2, w / 2, 0, w / 2, w / 2, w / 2); r.addColorStop(0, 'rgba(255,255,255,.9)'); r.addColorStop(0.35, 'rgba(255,255,255,.32)'); r.addColorStop(1, 'rgba(255,255,255,0)'); g.fillStyle = r; g.fillRect(0, 0, w, w); });
+const poolGeo = new THREE.PlaneGeometry(1, 1).rotateX(-Math.PI / 2);
+function makePool(color) {
+  const m = new THREE.Mesh(poolGeo, new THREE.MeshBasicMaterial({ map: poolTex, color, transparent: true, opacity: 0, depthWrite: false, blending: THREE.AdditiveBlending }));
+  m.renderOrder = 2; m.scale.setScalar(0.95); scene.add(m); return m;
+}
+const flareState = { amt: 0, color: new THREE.Color(0xff8a70) }, CHALK_BASE = new THREE.Color(0xff8a70), RIM_BASE = new THREE.Color(0xff2244);
+bindWorld({ flare(color, power = 0.6) { flareState.color.set(color); flareState.amt = Math.min(1.4, Math.max(flareState.amt, power)); } });
+
 /* ───────────────────────── gummy geometry ───────────────────────── */
 // Each gummy is the seal itself, moulded as one piece. The strokes are turned into a signed distance
 // field and smooth-blended where they meet (like a real starch mould), then raised into a domed top
 // with a flat underside. That gives soft, continuous joints instead of intersecting tubes.
-const TUBE = 0.064, BLEND = 0.04, HMAX = 0.135, BEVEL = 0.07, UNDER = 0.2, GRID = 150, SPAN = 1.08;
-function sigilSDF(demon) {
-  const strokes = [];
+const TUBE = 0.064, BLEND = 0.05, HMAX = 0.135, BEVEL = 0.05, UNDER = 0.22, GRID = 160, SPAN = 1.08;
+function sigilSDF(demon, plugs = []) {
+  const strokes = plugs.map((p) => ({ c: p.c, R: p.R, disc: true, x0: p.c[0] - p.R, x1: p.c[0] + p.R, y0: p.c[1] - p.R, y1: p.c[1] + p.R }));
   for (const st of demon.strokes) {
     if (st.t === 'poly' || st.t === 'curve') {
-      const pts = st.t === 'curve' ? sampleCurve(st.pts, 6) : st.pts, xs = pts.map((p) => p[0]), ys = pts.map((p) => p[1]);
+      const pts = st.t === 'curve' ? sampleCurve(st.pts, 8) : st.pts, xs = pts.map((p) => p[0]), ys = pts.map((p) => p[1]);
       strokes.push({ pts, x0: Math.min(...xs), x1: Math.max(...xs), y0: Math.min(...ys), y1: Math.max(...ys) });
     } else if (st.t === 'circle') { const R = st.r + 0.012; strokes.push({ c: st.c, R, x0: st.c[0] - R, x1: st.c[0] + R, y0: st.c[1] - R, y1: st.c[1] + R }); }
     // loose dots are left out: a moulded gummy has to be one connected piece
@@ -183,7 +195,8 @@ function sigilSDF(demon) {
           if (q < m) m = q;
         }
         ds = Math.sqrt(m) - TUBE;
-      } else ds = Math.abs(Math.hypot(x - s.c[0], y - s.c[1]) - s.R) - TUBE * 0.9;
+      } else if (s.disc) ds = Math.hypot(x - s.c[0], y - s.c[1]) - s.R;
+      else ds = Math.abs(Math.hypot(x - s.c[0], y - s.c[1]) - s.R) - TUBE * 0.9;
       const h = Math.max(BLEND - Math.abs(d - ds), 0) / BLEND;
       d = Math.min(d, ds) - h * h * BLEND * 0.25;                       // polynomial smooth-min
     }
@@ -191,9 +204,24 @@ function sigilSDF(demon) {
   };
 }
 function sigilGeometry(demon) {
-  const sdf = sigilSDF(demon), n = GRID + 1, step = (2 * SPAN) / GRID;
+  const n = GRID + 1, step = (2 * SPAN) / GRID;
   const px = new Float32Array(n * n), py = new Float32Array(n * n), dv = new Float32Array(n * n), flag = new Uint8Array(n * n);
-  for (let j = 0; j < n; j++) for (let i = 0; i < n; i++) { const k = j * n + i; px[k] = -SPAN + i * step; py[k] = -SPAN + j * step; dv[k] = sdf(px[k], py[k]); if (dv[k] < 0) flag[k] = 1; }
+  let sdf = sigilSDF(demon);
+  const sample = () => { flag.fill(0); for (let j = 0; j < n; j++) for (let i = 0; i < n; i++) { const k = j * n + i; px[k] = -SPAN + i * step; py[k] = -SPAN + j * step; dv[k] = sdf(px[k], py[k]); if (dv[k] < 0) flag[k] = 1; } };
+  sample();
+  // pin-holes (inside a small ring, between the arms of a cross) only read as speckle at this size, and a real mould
+  // would not hold them anyway: find every enclosed gap smaller than a lentil and plug it
+  {
+    const out = new Uint8Array(n * n), st = [0]; out[0] = 1; const plugs = [];
+    const flood = (k0, mark, cells) => { st.length = 0; st.push(k0); out[k0] = mark; while (st.length) { const k = st.pop(), i = k % n; cells?.push(k); for (const o of [-1, 1, -n, n]) { const q = k + o; if (q < 0 || q >= n * n || (o === -1 && i === 0) || (o === 1 && i === n - 1) || flag[q] || out[q]) continue; out[q] = mark; st.push(q); } } };
+    flood(0, 1);
+    for (let k = 0; k < n * n; k++) if (!flag[k] && !out[k]) {
+      const cells = []; flood(k, 2, cells); if (cells.length > 46) continue;
+      let cx = 0, cy = 0; for (const c of cells) { cx += px[c]; cy += py[c]; } cx /= cells.length; cy /= cells.length;
+      plugs.push({ c: [cx, cy], R: Math.sqrt((cells.length * step * step) / Math.PI) + step * 2 });
+    }
+    if (plugs.length) { sdf = sigilSDF(demon, plugs); sample(); }
+  }
   // pull the first ring of outside vertices onto the outline so the silhouette is smooth, not stair-stepped
   const e = 0.003;
   for (let j = 1; j < n - 1; j++) for (let i = 1; i < n - 1; i++) {
@@ -201,19 +229,42 @@ function sigilGeometry(demon) {
     let near = false; for (let b = -1; b <= 1 && !near; b++) for (let a = -1; a <= 1; a++) if (dv[k + b * n + a] < 0) { near = true; break; }
     if (!near) continue;
     let x = px[k], y = py[k];
-    for (let it = 0; it < 3; it++) { const d = sdf(x, y), gx = sdf(x + e, y) - sdf(x - e, y), gy = sdf(x, y + e) - sdf(x, y - e), gl = Math.hypot(gx, gy) || 1; x -= (d * gx) / gl; y -= (d * gy) / gl; }
+    for (let it = 0; it < 4; it++) { const d = sdf(x, y), gx = sdf(x + e, y) - sdf(x - e, y), gy = sdf(x, y + e) - sdf(x, y - e), gl = Math.hypot(gx, gy) || 1; x -= (d * gx) / gl; y -= (d * gy) / gl; }
     px[k] = x; py[k] = y; dv[k] = 0; flag[k] = 2;
   }
-  const map = new Int32Array(n * n).fill(-1), pos = [], idx = [];
-  const vert = (k) => { if (map[k] < 0) { map[k] = pos.length / 3; const t = Math.min(1, -dv[k] / BEVEL); pos.push(px[k], py[k], flag[k] === 1 ? HMAX * Math.sqrt(1 - (1 - t) * (1 - t)) : 0); } return map[k]; };
+  // The top is a rounded shoulder that flattens out before the middle of each stroke, so there is no ridge line.
+  // Normals come straight from the distance field (not from the triangles), which is what makes the jelly read as smooth.
+  const map = new Int32Array(n * n).fill(-1), pos = [], nor = [], idx = [], rimOf = [];
+  const vert = (k) => {
+    if (map[k] >= 0) return map[k];
+    const id = (map[k] = pos.length / 3), x = px[k], y = py[k];
+    let gx = sdf(x + e, y) - sdf(x - e, y), gy = sdf(x, y + e) - sdf(x, y - e); const gl = Math.hypot(gx, gy) || 1; gx /= gl; gy /= gl;
+    if (flag[k] === 2) { pos.push(x, y, 0); nor.push(gx, gy, 0); rimOf.push(true); return id; }
+    const t = Math.min(1, -dv[k] / BEVEL), c = Math.sqrt(Math.max(1e-6, 1 - (1 - t) * (1 - t))), slope = t < 1 ? (HMAX * (1 - t)) / (c * BEVEL) : 0;
+    const il = 1 / Math.hypot(slope, 1);
+    pos.push(x, y, HMAX * c); nor.push(gx * slope * il, gy * slope * il, il); rimOf.push(false);
+    return id;
+  };
   const tri = (a, b, c) => { if (flag[a] && flag[b] && flag[c] && (flag[a] === 1 || flag[b] === 1 || flag[c] === 1)) idx.push(vert(a), vert(b), vert(c)); };
   for (let j = 0; j < GRID; j++) for (let i = 0; i < GRID; i++) { const a = j * n + i, b = a + 1, c = a + n, d = c + 1; tri(a, b, d); tri(a, d, c); }
-  const nv = pos.length / 3, nt = idx.length;
-  for (let v = 0; v < nv; v++) pos.push(pos[v * 3], pos[v * 3 + 1], -UNDER * pos[v * 3 + 2]);          // underside
-  for (let t = 0; t < nt; t += 3) idx.push(idx[t] + nv, idx[t + 2] + nv, idx[t + 1] + nv);
+  // underside: a shallow mirror of the top that shares the rim vertices, so the edge is one continuous round-over
+  const nv = pos.length / 3, nt = idx.length, under = new Int32Array(nv);
+  for (let v = 0; v < nv; v++) {
+    if (rimOf[v]) { under[v] = v; continue; }
+    under[v] = pos.length / 3;
+    const nx = nor[v * 3], ny = nor[v * 3 + 1], nz = nor[v * 3 + 2], l = Math.hypot(nx * UNDER, ny * UNDER, nz) || 1;
+    pos.push(pos[v * 3], pos[v * 3 + 1], -UNDER * pos[v * 3 + 2]); nor.push((nx * UNDER) / l, (ny * UNDER) / l, -nz / l);
+  }
+  for (let t = 0; t < nt; t += 3) idx.push(under[idx[t]], under[idx[t + 2]], under[idx[t + 1]]);
+  // count separate pieces (a moulded gummy must be exactly one)
+  let parts = 0; const seen = new Uint8Array(n * n), stack = [];
+  for (let k0 = 0; k0 < n * n; k0++) {
+    if (flag[k0] !== 1 || seen[k0]) continue; parts++; stack.push(k0); seen[k0] = 1;
+    while (stack.length) { const k = stack.pop(); for (const o of [-1, 1, -n, n, -n - 1, -n + 1, n - 1, n + 1]) { const q = k + o; if (q >= 0 && q < n * n && flag[q] === 1 && !seen[q]) { seen[q] = 1; stack.push(q); } } }
+  }
   const g = new THREE.BufferGeometry();
-  g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); g.setIndex(idx);
-  g.translate(0, 0, UNDER * HMAX); g.computeVertexNormals(); g.computeBoundingSphere();
+  g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); g.setAttribute('normal', new THREE.Float32BufferAttribute(nor, 3)); g.setIndex(idx);
+  g.translate(0, 0, UNDER * HMAX); g.computeBoundingSphere(); g.userData.parts = parts;
   return g;
 }
 // jelly shading: edges glow as if light is passing through, the thick core stays deep; bites are scalloped tooth marks
@@ -238,9 +289,9 @@ function gummyMaterial(d) {
   if (matCache.has(d.id)) return matCache.get(d.id);
   const c = new THREE.Color(d.color);
   const jelly = jellyShader(new THREE.MeshPhysicalMaterial({
-    color: c, roughness: 0.1, metalness: 0,
+    color: c, roughness: 0.26, metalness: 0,
     transmission: 0.62, thickness: 0.7, ior: 1.45, attenuationColor: c, attenuationDistance: 0.32,
-    clearcoat: 1, clearcoatRoughness: 0.05, specularIntensity: 1, envMapIntensity: 2.3,
+    clearcoat: 0.85, clearcoatRoughness: 0.2, specularIntensity: 1, envMapIntensity: 1.3,
     emissive: c, emissiveIntensity: d.rarity === 'legendary' ? 0.42 : 0.32,
   }));
   matCache.set(d.id, jelly); return jelly;
@@ -248,11 +299,11 @@ function gummyMaterial(d) {
 function makeGummy(d) {
   if (!geoCache.has(d.id)) geoCache.set(d.id, sigilGeometry(d));
   const g = new THREE.Group(), skin = new THREE.Group(), mesh = new THREE.Mesh(geoCache.get(d.id), gummyMaterial(d));
-  mesh.castShadow = true; mesh.receiveShadow = true;
+  mesh.castShadow = true;                          // no self-shadowing: on something this thin it only shows up as speckle
   skin.matrixAutoUpdate = false; skin.add(mesh);
   const base = new THREE.Mesh(hitGeo, hitMat); base.visible = false; base.position.z = 0.05;   // invisible, generous touch target
   g.add(skin, base); g.scale.setScalar(G_SCALE);
-  g.userData = { demon: d, base, skin, mesh, bites: 0, own: null, stretch: { dir: new THREE.Vector3(1, 0, 0), amt: 0, v: 0, pulling: false } };
+  g.userData = { demon: d, base, skin, mesh, bites: 0, own: null, leader: null, stack: [], twist: 0, pool: makePool(d.color), stretch: { dir: new THREE.Vector3(1, 0, 0), amt: 0, v: 0, pulling: false } };
   return g;
 }
 
@@ -282,12 +333,15 @@ const frontTex = canvasTex(1024, 1484, (g, w, h) => {
   g.fillStyle = gold; g.fillText('DIANA', 0, 0); g.restore();
   g.fillStyle = '#fff3d6'; g.font = `800 74px ${ROUND}`; g.fillText('INFERNAL GUMMIES', w / 2, h * 0.325);
   g.font = `600 34px ${ROUND}`; g.fillStyle = '#ffd98a'; g.fillText('★  72 LEGIONS OF FLAVOUR  ★', w / 2, h * 0.375);
+  // starburst sticker
+  g.save(); g.translate(w * 0.83, h * 0.455); g.rotate(0.22); g.fillStyle = '#ffe14a'; g.beginPath(); for (let i = 0; i < 28; i++) { const a = (i / 28) * Math.PI * 2, r = i % 2 ? 96 : 118; g[i ? 'lineTo' : 'moveTo'](Math.cos(a) * r, Math.sin(a) * r); } g.closePath(); g.fill();
+  g.fillStyle = '#7a0012'; g.font = `900 40px ${ROUND}`; g.fillText('NEW!', 0, -34); g.font = `900 30px ${ROUND}`; g.fillText('22 SPIRITS', 0, 4); g.font = `800 23px ${ROUND}`; g.fillText('STACK ’EM', 0, 38); g.restore();
   // window medallion with gummies
   const cy = h * 0.62, R = 300;
   g.fillStyle = 'rgba(10,0,4,.78)'; g.beginPath(); g.arc(w / 2, cy, R, 0, 7); g.fill();
   g.strokeStyle = '#f5c24a'; g.lineWidth = 10; g.beginPath(); g.arc(w / 2, cy, R, 0, 7); g.stroke();
   g.lineWidth = 3; g.beginPath(); g.arc(w / 2, cy, R - 18, 0, 7); g.stroke();
-  const spots = [[0, -120, 0], [-150, 20, 4], [150, 20, 8], [-80, 170, 1], [80, 170, 10]];
+  const spots = [[0, -120, 0], [-150, 20, 4], [150, 20, 17], [-80, 170, 21], [80, 170, 10]];
   spots.forEach(([x, y, i]) => {
     const d = DEMONS[i], px = w / 2 + x, py = cy + y, r = 86;
     g.shadowColor = d.color; g.shadowBlur = 26; drawSigil(g, d, px, py, r, d.color, 0.2); g.shadowBlur = 0;
@@ -300,7 +354,7 @@ const backTex = canvasTex(1024, 1484, (g, w, h) => {
   labelBase(g, w, h);
   g.textAlign = 'center'; g.fillStyle = '#ffe9b8'; g.font = `800 60px ${ROUND}`; g.fillText('DIANA INFERNAL GUMMIES', w / 2, h * 0.17);
   g.font = `500 30px ${ROUND}`; g.fillStyle = '#fff3d6';
-  ['INGREDIENTS: glucose syrup, sugar, gelatine,', 'brimstone (trace), fruit juice from concentrate,', 'citric acid, one (1) binding circle,', 'natural and unnatural flavourings.', '', 'MAY CONTAIN: kings, dukes, princes,', 'marquises, earls and presidents of Hell.', '', 'Store in a cool, dry, consecrated place.', 'Do not chew counter-clockwise.'].forEach((s, i) => g.fillText(s, w / 2, h * 0.26 + i * 46));
+  ['INGREDIENTS: glucose syrup, sugar, gelatine,', 'brimstone (trace), fruit juice from concentrate,', 'citric acid, one (1) binding circle,', 'natural and unnatural flavourings.', '', 'MAY CONTAIN: kings, dukes, princes,', 'marquises, earls and presidents of Hell.', '', 'Stacking gummies may cause COMBOS.', 'Store in a cool, dry, consecrated place.', 'Do not chew counter-clockwise.'].forEach((s, i) => g.fillText(s, w / 2, h * 0.26 + i * 46));
   drawSigil(g, DEMONS[4], w / 2, h * 0.73, 150, '#f5c24a', 0.1);
 });
 
@@ -373,7 +427,7 @@ function moveTo(obj, pos, quat, dur, opts) {
 }
 
 /* ───────────────────────── layout ───────────────────────── */
-let W = 1, H = 1;
+let W = 1, H = 1; const camBase = new THREE.Vector3();
 const bagHome = { pos: new THREE.Vector3(), quat: new THREE.Quaternion(), scale: 1 };
 const AREA = { x: 1.75, z0: -2.35, z1: 2.0 };
 function layout() {
@@ -388,6 +442,7 @@ function layout() {
     camera.position.copy(CAM_DIR).multiplyScalar(dist).add(CAM_TARGET); camera.lookAt(CAM_TARGET); camera.updateMatrixWorld();
     if (corners.every(([x, z]) => { v.set(x, 0, z).project(camera); return Math.abs(v.x) < 0.97 && v.y < 0.8 && v.y > -0.72; })) break;
   }
+  camBase.copy(camera.position);
   // sealed bag floats in front of the camera
   const d = camera.position.distanceTo(CAM_TARGET) * 0.62;
   const visH = 2 * d * Math.tan(THREE.MathUtils.degToRad(camera.fov / 2)), visW = visH * camera.aspect;
@@ -416,7 +471,8 @@ let state = 'boot', bagBusy = true;          // sealed | pouring | table | inspe
 const tear = { p: 0, dir: 1, active: false };
 const gummies = [];
 let inspected = null;
-const TABLE_HINT = 'Tap to inspect · drag to pull · drop on the mouth to eat';
+const TABLE_HINT = 'Tap to inspect · drag onto another to stack · drop on the mouth to eat';
+const MAX_STACK = 5, LAYER = 0.047;
 const hint = (t) => { const h = $('hint'); h.style.opacity = t ? 1 : 0; if (t) h.textContent = t; };
 function updateHud() { $('bookCount').textContent = `${Object.keys(save.found).length}/${DEMONS.length}`; $('muteBtn').textContent = save.muted ? '🔇' : '🔊'; }
 
@@ -434,7 +490,7 @@ async function newPack() {
   state = 'sealed'; bagBusy = true; tear.p = 0; tear.active = false;
   $('again').classList.add('hidden');
   // sweep leftovers away
-  for (const g of gummies.splice(0)) tween(0.35, (k) => g.scale.setScalar(G_SCALE * (1 - k)), { ease: easeOut }).then(() => scene.remove(g));
+  for (const g of gummies.splice(0)) tween(0.35, (k) => g.scale.setScalar(G_SCALE * (1 - k)), { ease: easeOut }).then(() => dropGummy(g));
   bag.add(strip); strip.position.set(0, 0, 0); strip.rotation.set(0, 0, 0); strip.scale.setScalar(1); strip.visible = true;
   setTear(0, 1); setBagOpen(0); bag.visible = true;
   bag.position.copy(bagHome.pos).add(new THREE.Vector3(0, 6, 0)); bag.quaternion.copy(bagHome.quat).multiply(new THREE.Quaternion().setFromEuler(new THREE.Euler(0.6, 1.2, 0.3))); bag.scale.setScalar(bagHome.scale);
@@ -477,10 +533,13 @@ async function openPack() {
   moveTo(bag, bag.position.clone().add(new THREE.Vector3(-3, 7, -3)), null, 0.8, { ease: (t) => t * t }).then(() => { bag.visible = false; });
   await wait(0.9);
   if (anyNew) sfx.fresh(pack.some((d) => d.rarity === 'legendary' && gummies.find((g) => g.userData.demon === d)?.userData.isNew));
+  const leg = pack.find((d) => d.rarity === 'legendary');
+  if (leg) { flareState.color.set(leg.color); flareState.amt = 1; banner(`LEGENDARY · ${leg.name.toUpperCase()}`, leg.color, 1700); buzz([30, 40, 30, 40, 90]); }
   state = 'table'; hint(TABLE_HINT); $('again').classList.remove('hidden');
 }
 
 /* ───────────────────────── gummy physics ───────────────────────── */
+const _q2 = new THREE.Quaternion();
 const _n = new THREE.Vector3(), _x = new THREE.Vector3(), _q = new THREE.Quaternion(), _m = new THREE.Matrix4(), _up = new THREE.Vector3(0, 1, 0), _z = new THREE.Vector3();
 const BOUND = { x: 1.3, z0: -1.4, z1: 1.6 };
 function physics(dt) {
@@ -493,7 +552,7 @@ function physics(dt) {
     const floorH = G_HALF * Math.abs(_n.y) + G_R * Math.sqrt(Math.max(0, 1 - _n.y * _n.y));
     if (g.position.y <= floorH) {
       g.position.y = floorH;
-      if (u.vel.y < 0) { const imp = -u.vel.y; if (imp > 1.6) { sfx.plop(imp / 6); buzz(6); } u.vel.y = imp > 1 ? imp * 0.32 : 0; }
+      if (u.vel.y < 0) { const imp = -u.vel.y; if (imp > 1.6) { sfx.plop(imp / 6); buzz(6); const a = rand(0, 6.28); u.stretch.dir.set(Math.cos(a), 0, Math.sin(a)); u.stretch.amt = 0.2 * Math.min(1, imp / 5); u.stretch.v = 0; } u.vel.y = imp > 1 ? imp * 0.32 : 0; }
       const f = Math.exp(-4 * dt); u.vel.x *= f; u.vel.z *= f; u.ang.multiplyScalar(Math.exp(-9 * dt));
       // settle face-up, keeping the current heading
       _x.set(1, 0, 0).applyQuaternion(g.quaternion); _x.y = 0;
@@ -543,6 +602,8 @@ async function inspect(g) {
   $('cNew').classList.toggle('hidden', !u.isNew); $('eat').textContent = u.bites ? `Bite 😈 (${3 - u.bites} left)` : 'Bite 😈';
   $('cMeta').textContent = `Seal № ${d.no} · ${d.rank} · ${d.legions} legions`;
   $('cFlavor').textContent = '🍬 ' + d.flavor; $('cLore').textContent = d.lore;
+  const pairs = COMBOS.filter((c) => c.ids.includes(d.id)).map((c) => { const o = DEMONS.find((x) => x.id === c.ids.find((i) => i !== d.id)); return save.combos[c.name] || save.found[o.id] ? `${ICON[o.id]} ${o.name}` : '❓'; });
+  $('cPair').textContent = pairs.length ? 'Stacks well with: ' + pairs.join(' · ') : 'Stack it on any other gummy for a combo';
   $('card').classList.add('show'); $('card').style.pointerEvents = 'auto';
   const pose = inspectPose();
   dim.position.z = -(pose.d + 0.9); dim.visible = true;
@@ -560,11 +621,27 @@ async function putBack() {
   u.flying = false; u.held = false; u.sleep = 0; u.vel.set(0, -1, 0);
   state = 'table'; afterTable();
 }
-function removeGummy(g) {
-  scene.remove(g); const i = gummies.indexOf(g); if (i >= 0) gummies.splice(i, 1);
-  g.userData.own?.dispose();
-  save.eaten++; persist();
-  audio(); setTimeout(() => EAT_FX[g.userData.demon.id]?.(), 180);       // every spirit has its own after-taste
+function dropGummy(g) { scene.remove(g); const u = g.userData; scene.remove(u.pool); u.pool.material.dispose(); u.own?.dispose(); }
+function removeGummy(g, silent = false) {
+  const i = gummies.indexOf(g); if (i >= 0) gummies.splice(i, 1);
+  dropGummy(g); save.eaten++; persist();
+  if (!silent) { audio(); setTimeout(() => eatFx(g.userData.demon), 180); }       // every spirit has its own after-taste
+}
+/* stacks: drop one gummy on another and they stick together; eat the stack for a combo */
+const leaderOf = (g) => g.userData.leader || g;
+const members = (g) => { const l = leaderOf(g); return [l, ...l.userData.stack]; };
+function stackOnto(a, b) {                       // a (and whatever is stuck to it) lands on top of b
+  const add = [a, ...a.userData.stack]; a.userData.stack = [];
+  for (const f of add) { const u = f.userData; u.leader = b; u.held = true; u.drag = null; u.stretch.pulling = false; u.twist = rand(0.5, 1.1) * (Math.random() < 0.5 ? -1 : 1); u.vel.set(0, 0, 0); u.ang.set(0, 0, 0); b.userData.stack.push(f); }
+  b.userData.sleep = 0; b.userData.stretch.dir.set(1, 0, 0).applyQuaternion(b.quaternion); b.userData.stretch.amt = -0.22; b.userData.stretch.v = 0;
+  sfx.squish(); buzz(18);
+  const all = members(b), r = findCombo(all.map((g) => g.userData.demon));
+  hint(r && !save.combos[r.name] ? `Secret recipe… feed the stack to the mouth!` : `Stack of ${all.length} — drop it on the mouth for a combo · tap to unstack`);
+}
+function unstack(l) {
+  const fs = l.userData.stack.splice(0); if (!fs.length) return;
+  fs.forEach((f, i) => { const u = f.userData, a = (i / fs.length) * 6.28 + rand(0, 1); u.leader = null; u.held = false; u.sleep = 0; u.vel.set(Math.cos(a) * 1.5, 2.6, Math.sin(a) * 1.5); u.ang.set(rand(-4, 4), rand(-4, 4), rand(-4, 4)); });
+  sfx.pop(); buzz(10); l.userData.sleep = 0; afterTable();
 }
 const crumbGeo = new THREE.SphereGeometry(1, 8, 6);
 function crumbs(g, n = 10) {
@@ -587,25 +664,41 @@ function bite() {
 }
 // eaten straight off the table by dropping it on the mouth
 async function gobble(g) {
-  const u = g.userData; u.held = true; u.flying = true; u.drag = null; u.stretch.pulling = false;
+  const all = members(g), combo = all.length > 1;
+  for (const m of all) { const u = m.userData; u.held = true; u.flying = true; u.drag = null; u.stretch.pulling = false; }
   for (let i = 0; i < 2; i++) {
-    sfx.chomp(); buzz(25);
-    const a = g.scale.x, b = i ? 0.001 : a * 0.55; u.stretch.amt = -0.3; u.stretch.v = 0;
-    if (!i) crumbs(g, 8);
-    await tween(0.17, (k) => g.scale.setScalar(a + (b - a) * k), { ease: easeOut });
+    sfx.chomp(); buzz(combo ? 45 : 25);
+    const a = g.scale.x, b = i ? 0.001 : a * 0.55;
+    for (const m of all) { m.userData.stretch.amt = -0.3; m.userData.stretch.v = 0; if (!i) crumbs(m, combo ? 5 : 8); }
+    await tween(0.17, (k) => all.forEach((m) => m.scale.setScalar(a + (b - a) * k)), { ease: easeOut });
   }
-  removeGummy(g); if (state === 'table') afterTable();
+  if (!combo) removeGummy(g);
+  else {
+    const demons = all.map((m) => m.userData.demon); all.forEach((m) => removeGummy(m, true)); g.userData.stack = [];
+    audio(); setTimeout(() => {
+      const r = comboFx(demons), fresh = !save.combos[r.name];
+      save.combos[r.name] = (save.combos[r.name] || 0) + 1; save.best = Math.max(save.best, demons.length); persist(); updateHud();
+      if (fresh) setTimeout(() => { sfx.fresh(r.recipe); banner(r.recipe ? 'SECRET RECIPE DISCOVERED' : 'NEW COMBO', '#f5c24a', 1500); }, 2700);
+    }, 180);
+  }
+  if (state === 'table') afterTable();
 }
 function closeCard() { $('card').classList.remove('show'); $('card').style.pointerEvents = 'none'; tween(0.35, (k) => { dim.material.opacity = 0.72 * (1 - k); lamp.intensity = 7 * (1 - k); lamp2.intensity = 4 * (1 - k); }).then(() => { if (state !== 'inspect') dim.visible = false; }); }
 function afterTable() {
   $('again').classList.remove('hidden');
   hint(gummies.length ? TABLE_HINT : `Pack devoured. ${save.eaten} spirits eaten so far.`);
+  $('mouth').firstElementChild.textContent = 'drop here to eat';
 }
 
 /* ───────────────────────── input ───────────────────────── */
 const ray = new THREE.Raycaster(), ptr = { down: false, x: 0, y: 0, sx: 0, sy: 0, t: 0, moved: 0, grab: null, dragging: false, pull: false };
 const _ndc = new THREE.Vector2(), dragPlane = new THREE.Plane(new THREE.Vector3(0, 1, 0), -0.4), _hit = new THREE.Vector3();
 function pick(e, list) { ray.setFromCamera(_ndc.set((e.clientX / W) * 2 - 1, -(e.clientY / H) * 2 + 1), camera); return ray.intersectObjects(list, false)[0]?.object.parent || null; }
+// the gummy under the finger that the dragged group could be stuck onto (picked in screen space, where the finger actually is)
+function stackTarget(e, g) {
+  const mine = members(g), t = pick(e, gummies.filter((o) => !mine.includes(o) && !o.userData.flying).map((o) => o.userData.base));
+  if (!t) return null; const l = leaderOf(t); return l.userData.flying || members(l).length + mine.length > MAX_STACK ? null : l;
+}
 const inMouth = (e) => e.clientY > H - 150;
 canvas.addEventListener('pointerdown', (e) => {
   audio(); canvas.setPointerCapture?.(e.pointerId);
@@ -616,7 +709,7 @@ canvas.addEventListener('pointerdown', (e) => {
       tear.active = true;
       if (tear.p < 0.02) tear.dir = e.clientX < (s.l[0] + s.r[0]) / 2 ? 1 : -1;
     }
-  } else if (state === 'table') ptr.grab = pick(e, gummies.filter((g) => !g.userData.flying).map((g) => g.userData.base));
+  } else if (state === 'table') { const hit = pick(e, gummies.filter((g) => !g.userData.flying).map((g) => g.userData.base)); ptr.grab = hit && leaderOf(hit); ptr.over = null; }
   else if (state === 'inspect' && inspected && !inspected.userData.flying) ptr.pull = !!pick(e, [inspected.userData.base]);
 });
 canvas.addEventListener('pointermove', (e) => {
@@ -632,11 +725,13 @@ canvas.addEventListener('pointermove', (e) => {
     }
   } else if (state === 'table' && ptr.grab) {
     const g = ptr.grab, u = g.userData;
-    if (!ptr.dragging && ptr.moved > 10) { ptr.dragging = true; u.held = true; u.sleep = 0; u.drag = g.position.clone(); sfx.pick(); buzz(8); $('mouth').classList.add('show'); $('again').classList.add('hidden'); hint(''); }
+    if (!ptr.dragging && ptr.moved > 10) { ptr.dragging = true; u.held = true; u.sleep = 0; u.drag = g.position.clone(); sfx.pick(); buzz(8); const n = members(g).length; $('mouth').firstElementChild.textContent = n > 1 ? `eat ×${n} combo` : 'drop here to eat'; $('mouth').classList.add('show'); $('again').classList.add('hidden'); hint(''); }
     if (ptr.dragging) {
       ray.setFromCamera(_ndc.set((e.clientX / W) * 2 - 1, -(e.clientY / H) * 2 + 1), camera);
       if (ray.ray.intersectPlane(dragPlane, _hit)) u.drag.copy(_hit);
       $('mouth').classList.toggle('hot', inMouth(e));
+      const over = inMouth(e) ? null : stackTarget(e, g);
+      if (over !== ptr.over) { ptr.over = over; if (over) { over.userData.stretch.amt = 0.14; over.userData.stretch.v = 0; over.userData.sleep = 0; buzz(6); hint('Release to stack'); } else hint(''); }
     }
   } else if (state === 'inspect' && inspected) {
     if (ptr.pull) {
@@ -653,11 +748,13 @@ const up = (e) => {
   if (tap && state === 'sealed' && !bagBusy && tear.p < 0.02) { sfx.crinkle(); const q = bag.quaternion.clone(); tween(0.4, (k) => bag.quaternion.copy(q).multiply(_q.setFromAxisAngle(_up.clone().set(0, 0, 1), Math.sin(k * Math.PI * 3) * 0.06 * (1 - k)))); }
   if (ptr.dragging && ptr.grab) {
     const g = ptr.grab, u = g.userData; $('mouth').classList.remove('show', 'hot');
+    const over = inMouth(e) ? null : stackTarget(e, g);
     if (inMouth(e)) gobble(g);
+    else if (over) { stackOnto(g, over); $('again').classList.remove('hidden'); }
     else { u.vel.copy(u.drag).sub(g.position).multiplyScalar(6); u.vel.y = 0; u.drag = null; u.held = false; u.sleep = 0; u.stretch.pulling = false; sfx.put(); if (state === 'table') afterTable(); }
-  } else if (tap && state === 'table' && ptr.grab) inspect(ptr.grab);
+  } else if (tap && state === 'table' && ptr.grab) { if (ptr.grab.userData.stack.length) unstack(ptr.grab); else inspect(ptr.grab); }
   if (ptr.pull && inspected) { const st = inspected.userData.stretch; if (st.pulling && st.amt > 0.25) { sfx.boing(st.amt); buzz(12); } st.pulling = false; }
-  ptr.grab = null; ptr.dragging = false; ptr.pull = false;
+  ptr.grab = null; ptr.dragging = false; ptr.pull = false; ptr.over = null;
 };
 canvas.addEventListener('pointerup', up); canvas.addEventListener('pointercancel', up);
 for (const t of ['pointerup', 'touchend', 'click']) document.addEventListener(t, () => audio(), { passive: true });   // touch browsers only unlock sound on release
@@ -672,7 +769,8 @@ $('muteBtn').onclick = () => { audio(); save.muted = !save.muted; if (master) ma
 function openBook() {
   const grid = $('grid'); grid.innerHTML = '';
   const have = Object.keys(save.found).length;
-  $('bookStats').textContent = `${have} of ${DEMONS.length} seals discovered · ${save.packs} packs opened · ${save.eaten} devoured`;
+  const got = COMBOS.filter((c) => save.combos[c.name]).length;
+  $('bookStats').textContent = `${have} of ${DEMONS.length} seals · ${got} of ${COMBOS.length} secret recipes · ${save.packs} packs · ${save.eaten} devoured`;
   for (const d of DEMONS) {
     const n = save.found[d.id] || 0, el = document.createElement('button');
     el.className = 'slot ' + (n ? 'have' : 'locked'); el.style.setProperty('--c', d.color);
@@ -684,6 +782,18 @@ function openBook() {
     el.onclick = () => { $('detail').innerHTML = n ? `<b>${d.name}</b> — ${d.rank}, ${d.legions} legions · <i>${d.flavor}</i><br>${d.lore}` : `<b>Seal № ${d.no}</b> is still sealed. Keep opening packs.`; };
     grid.append(el);
   }
+  const byId = Object.fromEntries(DEMONS.map((d) => [d.id, d]));
+  grid.insertAdjacentHTML('beforeend', `<h3 class="sec">Secret recipes <small>stack two gummies, then eat the stack</small></h3>`);
+  for (const c of COMBOS) {
+    const n = save.combos[c.name] || 0, [a, b] = c.ids.map((i) => byId[i]), el = document.createElement('button');
+    const show = (d) => (n || save.found[d.id] ? `${ICON[d.id]} ${d.name}` : '❓ ???');
+    el.className = 'recipe ' + (n ? 'have' : 'locked'); el.style.setProperty('--c', c.color);
+    el.innerHTML = `<b>${n ? c.name : '? ? ?'}</b><span>${show(a)} + ${show(b)}</span>${n ? `<em>×${n}</em>` : ''}`;
+    el.onclick = () => { $('detail').innerHTML = n ? `<b>${c.name}</b> — ${a.name} + ${b.name}<br>${c.line}` : `<b>Undiscovered recipe.</b> Stack ${save.found[a.id] ? a.name : 'a spirit you have not met'} with ${save.found[b.id] ? b.name : 'a spirit you have not met'} and eat them together.`; };
+    grid.append(el);
+  }
+  const other = Object.keys(save.combos).filter((k) => !COMBOS.some((c) => c.name === k));
+  if (other.length) grid.insertAdjacentHTML('beforeend', `<div class="sec note">Also performed: ${other.map((k) => `${k} ×${save.combos[k]}`).join(' · ')} · biggest stack: ${save.best}</div>`);
   $('book').classList.remove('hidden'); requestAnimationFrame(() => $('book').classList.remove('fade'));
 }
 $('bookBtn').onclick = () => { audio(); openBook(); };
@@ -719,6 +829,13 @@ function tick(raw) {
       _x.set(1, 0, 0).applyQuaternion(g.quaternion); _x.y = 0; if (_x.lengthSq() < 1e-4) _x.set(1, 0, 0); _x.normalize();
       _z.crossVectors(_up.set(0, 1, 0), _x); _m.makeBasis(_x, _z, _up); g.quaternion.slerp(_q.setFromRotationMatrix(_m), 1 - Math.exp(-10 * dt));
     }
+    if (u.leader) {                                 // stuck on a stack: ride the leader with a little jelly lag
+      const l = u.leader, i = l.userData.stack.indexOf(g) + 1, a = i * 2.4;
+      _n.set(Math.cos(a) * 0.07 * Math.min(i, 2), i * LAYER, Math.sin(a) * 0.07 * Math.min(i, 2)).add(l.position);
+      g.position.lerp(_n, 1 - Math.exp(-(26 - i * 3) * dt));
+      g.quaternion.slerp(_q.copy(l.quaternion).multiply(_q2.setFromAxisAngle(_z.set(0, 0, 1), u.twist * i)), 1 - Math.exp(-16 * dt));
+      const ls = l.userData.stretch; st.pulling = ls.pulling; if (ls.pulling) { st.dir.copy(ls.dir); st.amt = ls.amt * 0.8; st.v = 0; } else if (Math.abs(ls.amt) > Math.abs(st.amt) + 0.05) { st.dir.copy(ls.dir); st.amt = ls.amt; st.v = ls.v; }
+    }
     if (!st.pulling) { st.v += (-210 * st.amt - 8.5 * st.v) * dt; st.amt += st.v * dt; }
     if (!st.pulling && Math.abs(st.amt) < 0.002 && Math.abs(st.v) < 0.02) { if (!u.rest) { u.skin.matrix.identity(); u.rest = true; st.amt = st.v = 0; } }
     else {
@@ -728,6 +845,11 @@ function tick(raw) {
       u.skin.matrix.set(c * c * sx + s * s * sy, c * s * (sx - sy), 0, 0, c * s * (sx - sy), s * s * sx + c * c * sy, 0, 0, 0, 0, sy, 0, 0, 0, 0, 1);
     }
   }
+  for (const g of gummies) {                         // the pool of coloured light under each jelly
+    const u = g.userData, p = u.pool; p.position.set(g.position.x, 0.006, g.position.z);
+    const want = u.leader || state === 'inspect' && g === inspected ? 0 : 0.2 * clamp(1 - g.position.y / 0.9, 0, 1) * (g.scale.x / G_SCALE) * (u.demon.rarity === 'legendary' ? 1.5 + Math.sin(time * 3) * 0.3 : 1);
+    p.material.opacity += (want - p.material.opacity) * 0.15;
+  }
   if (inspected && !inspected.userData.flying) {
     if (!ptr.down) { spin.yaw += spin.vy; spin.pitch = clamp(spin.pitch + spin.vp, -1.3, 1.3); spin.vy *= 0.94; spin.vp *= 0.9; spin.idle += dt; }
     const idle = ptr.pull ? 0 : smooth(1, 3, spin.idle);
@@ -736,15 +858,18 @@ function tick(raw) {
     const pose = inspectPose(); const ist = inspected.userData.stretch; pose.pos.addScaledVector(ist.dir, Math.max(0, ist.amt) * G_R * 0.45);
     inspected.position.lerp(pose.pos.addScaledVector(_up.set(0, 1, 0), Math.sin(time * 1.7) * 0.02), 0.2);
   }
-  for (const f of flames) { const n = Math.sin(time * 11 + f.seed) * 0.5 + Math.sin(time * 23.7 + f.seed * 3) * 0.3; f.pl.intensity = 5 + n * 1.3; f.fl.scale.set(1 + n * 0.08, 2.2 + n * 0.35, 1 + n * 0.08); f.fl.position.x = n * 0.008; }
+  const fl = flareState.amt; flareState.amt *= Math.exp(-1.7 * dt); if (flareState.amt < 0.004) flareState.amt = 0;
+  for (const f of flames) { const n = Math.sin(time * 11 + f.seed) * 0.5 + Math.sin(time * 23.7 + f.seed * 3) * 0.3; f.pl.intensity = (5 + n * 1.3) * (1 + fl * 1.2); f.fl.scale.set(1 + n * 0.08 + fl * 0.25, 2.2 + n * 0.35 + fl * 1.6, 1 + n * 0.08 + fl * 0.25); f.fl.position.x = n * 0.008; f.fl.position.y = f.base + fl * 0.09; }
+  chalk.material.color.copy(CHALK_BASE).lerp(flareState.color, Math.min(1, fl)); rim.color.copy(RIM_BASE).lerp(flareState.color, Math.min(1, fl * 0.8));
   const active = state === 'pouring' || state === 'table' || state === 'inspect';
-  chalk.material.opacity += ((active ? 0.85 : 0.35) + Math.sin(time * 2) * 0.08 - chalk.material.opacity) * 0.04;
+  chalk.material.opacity += ((active ? 0.85 : 0.35) + Math.sin(time * 2) * 0.08 + fl * 0.5 - chalk.material.opacity) * (fl > 0.05 ? 0.3 : 0.04);
   rim.intensity = 30 + Math.sin(time * 0.8) * 6;
   for (let i = 0; i < EMB; i++) {
-    const v = embVel[i]; embPos[i * 3] += (v[0] + Math.sin(time * v[2] + i) * 0.12) * dt; embPos[i * 3 + 1] += v[1] * dt;
+    const v = embVel[i]; embPos[i * 3] += (v[0] + Math.sin(time * v[2] + i) * 0.12) * dt; embPos[i * 3 + 1] += v[1] * dt * (1 + fl * 5);
     if (embPos[i * 3 + 1] > 6.5) { embPos[i * 3] = rand(-4, 4); embPos[i * 3 + 1] = 0; embPos[i * 3 + 2] = rand(-4, 3); }
   }
   embGeo.attributes.position.needsUpdate = true;
+  if (!ptr.down) { camera.position.set(camBase.x + Math.sin(time * 0.31) * 0.05, camBase.y, camBase.z + Math.cos(time * 0.23) * 0.04); camera.lookAt(CAM_TARGET); }
   composer.render(dt);
 }
 
@@ -754,6 +879,6 @@ document.addEventListener('visibilitychange', () => { if (!document.hidden) cloc
 
 layout(); updateHud(); frame();
 window.__ready = true;
-window.__game = { EAT_FX, audio, step: async (n = 1, dt = 1 / 60) => { for (let i = 0; i < n; i++) { tick(dt); await null; } }, get state() { return state; }, tear, gummies, save, bagScreen, DEMONS, makeGummy, scene, camera, renderer };
+window.__game = { EAT_FX, audio, step: async (n = 1, dt = 1 / 60) => { for (let i = 0; i < n; i++) { tick(dt); await null; } }, get state() { return state; }, tear, gummies, save, bagScreen, stackOnto, unstack, gobble, COMBOS, DEMONS, makeGummy, scene, camera, renderer, parts: () => DEMONS.map((d) => d.id + ':' + sigilGeometry(d).userData.parts).join(' ') };
 $('load').style.opacity = 0; setTimeout(() => $('load').remove(), 700);
 newPack();
