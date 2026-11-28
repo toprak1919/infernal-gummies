@@ -1,4 +1,4 @@
-// Seals of twelve spirits from the Ars Goetia (Lesser Key of Solomon, 17th c., public domain).
+// Seals of twenty-two spirits from the Ars Goetia (Lesser Key of Solomon, 17th c., public domain).
 // Each seal is hand-traced by eye from the traditional drawings into simple stroke primitives
 // in a -1..1 box (x right, y up). They are simplified so they survive being cast in gummy.
 
@@ -42,6 +42,13 @@ function I(cx, cy, len, tick = 0.1, horizontal = false) {
 function mx(...strokes) {
   const flat = strokes.flat(Infinity);
   const m = flat.map((s) => s.pts ? { ...s, pts: s.pts.map(([x, y]) => [-x, y]) } : { ...s, c: [-s.c[0], s.c[1]] });
+  return [...flat, ...m];
+}
+
+// mirror strokes across the horizontal axis (returns original + mirrored)
+function my(...strokes) {
+  const flat = strokes.flat(Infinity);
+  const m = flat.map((s) => s.pts ? { ...s, pts: s.pts.map(([x, y]) => [x, -y]) } : { ...s, c: [s.c[0], -s.c[1]] });
   return [...flat, ...m];
 }
 
@@ -184,6 +191,7 @@ export const DEMONS = [
       mx(L([0.26, 0.74], [0.26, -0.7]), C(0.26, 0.83, 0.08), C(0.26, -0.79, 0.08)),
       C(0, 0.14, 0.08),
       L([0, 0.06], [0, -0.62]), X(0, -0.72, 0.24),
+      mx(L([0.26, -0.14], [0.5, -0.14])),
       mx(P([0.5, -0.14], [0.7, -0.12], [0.8, -0.02], [0.72, 0.07], [0.63, 0.0])),
       mx(P([0.5, -0.14], [0.7, -0.2], [0.8, -0.32], [0.7, -0.39], [0.63, -0.3])),
       D(0, 0.97, 0.035), D(-0.07, 0.9, 0.035), D(0.07, 0.9, 0.035),
@@ -240,6 +248,159 @@ export const DEMONS = [
       P([0.7, 0.08], [0.82, 0.01], [0.88, 0.12], [0.8, 0.2], [0.74, 0.16]),
       L([-0.68, -0.38], [0.68, -0.38]),
       mx(C(0.77, -0.38, 0.085), I(0.46, -0.38, 0.32, 0.1)),
+    ],
+  },
+  // ── second wave: ten more seals, traced against the classic engravings ──
+  {
+    id: 'agares', no: 2, name: 'Agares', rank: 'Duke', legions: 31, rarity: 'common',
+    flavor: 'Crocodile Swamp Kiwi', color: '#86b62c',
+    lore: 'An old man riding a crocodile with a goshawk on his fist. Teaches every language and causes earthquakes, mostly in your stomach.',
+    strokes: [
+      L([-0.52, 0.56], [0.52, 0.56]),
+      mx(C(0.52, 0.67, 0.075)), C(0, 0.69, 0.075),
+      L([0, 0.6], [0, 0.26]), X(0, 0.26, 0.3),
+      mx(L([0.4, 0.56], [0.4, -0.06])),
+      P([-0.62, 0.12], [-0.35, -0.12], [0, -0.2], [0.35, -0.12], [0.62, 0.12]),
+      P([-0.62, -0.12], [-0.35, -0.38], [0, -0.47], [0.35, -0.38], [0.62, -0.12]),
+      P([-0.5, -0.42], [-0.25, -0.62], [0, -0.68], [0.25, -0.62], [0.5, -0.42]),
+      mx(P([0.62, 0.12], [0.72, -0.02], [0.62, -0.12], [0.6, -0.3], [0.5, -0.42])),
+    ],
+  },
+  {
+    id: 'amon', no: 7, name: 'Amon', rank: 'Marquis', legions: 40, rarity: 'common',
+    flavor: 'Ashen Wolfberry', color: '#93a4d8',
+    lore: 'A wolf with a serpent\'s tail, vomiting flames. Settles quarrels between friends, usually by eating the last gummy himself.',
+    strokes: [
+      L([-0.34, 0.62], [0.34, 0.62], [0.34, -0.62], [-0.34, -0.62], [-0.34, 0.62]),
+      L([-0.78, 0], [0.78, 0]),
+      mx(P([0.78, 0], [0.87, 0.08], [0.81, 0.19], [0.7, 0.15], [0.72, 0.07]), P([0.78, 0], [0.87, -0.08], [0.81, -0.19], [0.7, -0.15])),
+      I(0, 0, 0.34, 0.07),
+      my([-0.2, 0, 0.2].map((x) => P([x, 0.62], [x + 0.08, 0.52], [x - 0.07, 0.42], [x + 0.02, 0.33]))),
+    ],
+  },
+  {
+    id: 'barbatos', no: 8, name: 'Barbatos', rank: 'Duke', legions: 30, rarity: 'common',
+    flavor: 'Birdsong Mint', color: '#38d6ff',
+    lore: 'A hunter-duke who understands the singing of birds and the barking of dogs. The pigeons have opinions about you.',
+    strokes: [
+      mx(L([0.5, -0.1], [0.5, 0.5])),
+      P([-0.5, 0.5], [-0.4, 0.66], [-0.15, 0.62], [0, 0.7], [0.15, 0.62], [0.4, 0.66], [0.5, 0.5]),
+      mx(X(0.32, 0.4, 0.17), L([0.32, 0.48], [0.32, 0.65])),
+      X(0, 0.2, 0.36), L([0, 0.38], [0, 0.7]),
+      L([-0.5, -0.1], [0.5, -0.1]),
+      mx(P([0.5, -0.1], [0.72, -0.1], [0.81, 0.0], [0.75, 0.11], [0.66, 0.05])),
+      L([-0.5, -0.3], [0.5, -0.3]),
+      ...[-0.5, -0.25, 0, 0.25, 0.5].flatMap((x) => [L([x, -0.1], [x, -0.52]), L([x - 0.07, -0.52], [x + 0.07, -0.52])]),
+    ],
+  },
+  {
+    id: 'beleth', no: 13, name: 'Beleth', rank: 'King', legions: 85, rarity: 'rare',
+    flavor: 'Pale Horse Lychee', color: '#e9e2ff',
+    lore: 'A terrible king on a pale horse, with trumpets and every kind of music playing before him. Arrives furious; leaves a jingle in your head.',
+    strokes: [
+      L([-0.6, -0.25], [0.56, -0.25]), X(0.68, -0.2, 0.24),
+      P([-0.6, -0.25], [-0.6, -0.5], [-0.7, -0.62], [-0.8, -0.52]),
+      P([-0.78, 0.3], [-0.56, 0.42], [-0.46, 0.62], [-0.6, 0.7], [-0.68, 0.55], [-0.5, 0.3], [-0.46, 0.05], [-0.6, -0.25]),
+      L([-0.48, 0.5], [-0.34, 0.46]), C(-0.27, 0.45, 0.065),
+      P([0.15, -0.25], [0.1, 0.2], [0.2, 0.6], [0.32, 0.72], [0.37, 0.56], [0.16, 0.26], [-0.08, 0.5], [-0.2, 0.42]),
+      L([0.18, 0.08], [0.6, 0.42]), C(0.67, 0.48, 0.075),
+      C(-0.28, -0.14, 0.085),
+      X(-0.02, -0.1, 0.16), L([-0.02, -0.18], [-0.02, -0.25]),
+      C(0.3, -0.14, 0.08), C(0.3, -0.37, 0.08), C(0.48, -0.36, 0.065),
+    ],
+  },
+  {
+    id: 'purson', no: 20, name: 'Purson', rank: 'King', legions: 22, rarity: 'rare',
+    flavor: 'Bear-Claw Apricot', color: '#ff8a5c',
+    lore: 'A lion-faced king riding a bear, a trumpet sounding before him. Knows where treasure is hidden — it was behind the sofa cushion.',
+    strokes: [
+      C(0, 0.72, 0.08), L([0, 0.64], [0, 0.0]),
+      L([-0.42, 0.52], [0.42, 0.52]),
+      mx(P([0.42, 0.52], [0.28, 0.42], [0.26, 0.3], [0.45, 0.2], [0.5, 0.08], [0.3, 0.0], [0.2, -0.15], [0.14, -0.32], [0, -0.38])),
+      X(0, -0.12, 0.3),
+      mx(C(0.27, -0.3, 0.06)),
+      L([0, -0.38], [0, -0.56]),
+      P([0, -0.56], [-0.25, -0.46], [-0.42, -0.56], [-0.25, -0.66], [0, -0.56], [0.25, -0.46], [0.42, -0.56], [0.25, -0.66], [0, -0.56]),
+      C(0, -0.71, 0.07),
+      L([0.2, -0.1], [0.72, 0.38]), L([0.6, 0.52], [0.84, 0.24]),
+      L([0.6, 0.52], [0.74, 0.65]), L([0.72, 0.38], [0.86, 0.51]), L([0.84, 0.24], [0.9, 0.3]),
+    ],
+  },
+  {
+    id: 'asmoday', no: 32, name: 'Asmoday', rank: 'King', legions: 72, rarity: 'legendary',
+    flavor: 'Three-Headed Dragonfruit', color: '#ff2e63',
+    lore: 'A great king with three heads — bull, man and ram — riding a dragon and breathing fire. Gives the ring of virtues, and three opinions on everything.',
+    strokes: [
+      L([0, 0.82], [0, -0.82]), L([-0.07, 0.82], [0.07, 0.82]), L([-0.1, -0.82], [0.1, -0.82]),
+      my(P([0.26, 0.6], [-0.4, 0.6], [-0.52, 0.52], [-0.4, 0.44], [0.2, 0.44])),
+      A(0.1, 0, 0.62, -75, 75, 22),
+      ...[58, 34, 10, -14, -38].map((a) => C(0.1 + Math.cos((a * Math.PI) / 180) * 0.74, Math.sin((a * Math.PI) / 180) * 0.74, 0.06)),
+      X(0.38, 0.28, 0.2), L([0.48, 0.28], [0.65, 0.28]),
+      I(0, 0.13, 0.36, 0.07, true), I(0, -0.15, 0.36, 0.07, true),
+      P([0, -0.02], [-0.2, -0.08], [-0.35, 0.08], [-0.56, 0.14]), L([-0.45, 0.24], [-0.58, 0.15], [-0.47, 0.04]),
+      P([0.26, -0.6], [0.4, -0.71], [0.5, -0.63], [0.44, -0.54]),
+    ],
+  },
+  {
+    id: 'furfur', no: 34, name: 'Furfur', rank: 'Earl', legions: 26, rarity: 'rare',
+    flavor: 'Thunder Lemon', color: '#ffe21a',
+    lore: 'A hart with a fiery tail who never speaks the truth unless compelled into a triangle. Raises lightning, thunder and great tempests.',
+    strokes: [
+      L([-0.62, 0.1], [0.62, 0.1]),
+      mx(P([0.5, 0.5], [0.58, 0.58], [0.67, 0.5], [0.62, 0.3], [0.6, 0.1], [0.62, -0.2], [0.7, -0.42], [0.6, -0.5], [0.52, -0.42])),
+      mx(P([0.88, 0.42], [0.8, 0.5], [0.72, 0.42], [0.62, 0.1], [0.72, -0.3], [0.8, -0.4], [0.88, -0.32])),
+      mx(C(0.38, 0.1, 0.06)),
+      L([-0.22, 0.3], [0.22, 0.3]), L([-0.22, -0.05], [0.22, -0.05]),
+      ...[-0.2, -0.067, 0.067, 0.2].map((x) => L([x, 0.3], [x, -0.05])),
+      L([0, -0.05], [0, -0.22]),
+      L([-0.18, -0.22], [0.18, -0.22], [0, -0.54], [-0.18, -0.22]),
+    ],
+  },
+  {
+    id: 'marchosias', no: 35, name: 'Marchosias', rank: 'Marquis', legions: 30, rarity: 'common',
+    flavor: 'Wolf-Wing Blackberry', color: '#5a4dff',
+    lore: 'A she-wolf with griffin wings and a serpent\'s tail, spitting fire. A loyal fighter who still hopes to return to the Seventh Throne.',
+    strokes: [
+      L([-0.7, -0.05], [0.7, -0.05]), mx(C(0.78, -0.05, 0.07)),
+      L([0, 0.72], [0, -0.5]), L([-0.09, 0.72], [0.09, 0.72]),
+      I(0, 0.42, 0.34, 0.08, true),
+      C(0, -0.58, 0.075),
+      mx(L([0.2, -0.05], [0.2, -0.44]), L([0.13, -0.44], [0.27, -0.44])),
+      mx(P([0.3, 0.6], [0.4, 0.68], [0.5, 0.56], [0.43, 0.2], [0.4, -0.05], [0.45, -0.4], [0.4, -0.6], [0.28, -0.68], [0.14, -0.64])),
+      mx(P([0.72, 0.48], [0.64, 0.6], [0.56, 0.5], [0.62, 0.2], [0.66, -0.05], [0.6, -0.3], [0.5, -0.46])),
+    ],
+  },
+  {
+    id: 'stolas', no: 36, name: 'Stolas', rank: 'Prince', legions: 26, rarity: 'rare',
+    flavor: 'Night Owl Lavender', color: '#b79cff',
+    lore: 'A mighty prince who appears as an owl. Teaches astronomy and the virtues of herbs and precious stones, mostly after midnight.',
+    strokes: [
+      X(-0.58, 0.5, 0.2),
+      L([-0.48, 0.5], [-0.3, 0.5], [-0.3, 0.66], [-0.08, 0.66], [-0.08, 0.5], [0.12, 0.5], [0.12, 0.66], [0.32, 0.66]),
+      P([0.32, 0.66], [0.5, 0.6], [0.6, 0.4], [0.52, 0.26], [0.42, 0.32]),
+      P([0.6, 0.4], [0.66, 0.15], [0.55, 0.0], [0.45, -0.05], [0.55, -0.15], [0.6, -0.35], [0.52, -0.5]),
+      C(0.02, 0.58, 0.06),
+      L([-0.7, 0.2], [0.36, 0.2]), C(0.44, 0.2, 0.07),
+      L([-0.7, 0.42], [-0.7, -0.25]),
+      L([-0.45, 0.2], [-0.45, -0.22]), C(-0.45, -0.3, 0.07),
+      P([-0.7, -0.25], [-0.82, -0.36], [-0.78, -0.5], [-0.6, -0.5], [-0.5, -0.37]),
+      L([-0.38, -0.3], [-0.2, -0.3], [-0.2, -0.5], [0, -0.5], [0, -0.3], [0.2, -0.3], [0.2, -0.5], [0.52, -0.5]),
+      C(0.5, -0.6, 0.07),
+      L([-0.2, -0.5], [-0.2, -0.62]), X(-0.2, -0.72, 0.2),
+    ],
+  },
+  {
+    id: 'belial', no: 68, name: 'Belial', rank: 'King', legions: 50, rarity: 'legendary',
+    flavor: 'Lawless Black Cherry', color: '#c2103c',
+    lore: 'Created next after Lucifer, he appears as two beautiful angels in a chariot of fire. Hands out titles and favours, and recognises no rules at all.',
+    strokes: [
+      L([-0.4, 0.45], [-0.4, 0.6], [-0.24, 0.6], [-0.24, 0.5], [-0.08, 0.5], [-0.08, 0.6], [0.08, 0.6], [0.08, 0.5], [0.24, 0.5], [0.24, 0.6], [0.4, 0.6], [0.4, 0.45]),
+      mx(L([0.4, 0.45], [0.74, 0.16]), I(0.76, 0.14, 0.26, 0.06), L([0.74, 0.12], [0.52, -0.05])),
+      mx(L([0.16, -0.05], [0.66, -0.05]), A(0.4, -0.05, 0.24, 180, 360, 14), C(0.68, 0.03, 0.06)),
+      L([-0.16, -0.05], [-0.16, -0.4], [0.16, -0.4], [0.16, -0.05]),
+      X(0, -0.22, 0.2), L([0, -0.3], [0, -0.6]), X(0, -0.68, 0.22),
+      mx(L([0.4, -0.29], [0.4, -0.5]), C(0.4, -0.58, 0.065)),
+      mx(L([0.66, -0.05], [0.72, -0.2]), X(0.72, -0.3, 0.18)),
     ],
   },
 ].map((d) => ({ ...d, strokes: d.strokes.flat(Infinity) }));
